@@ -1,0 +1,275 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Assumed data model (all reads require Firebase Authentication):
+    // profiles/{uid}: uid, name, age, gender, looking, city, bio,
+    //   interests (list), photoUrls (1-4 Supabase URLs), createdAt, updatedAt.
+    //   Public dating data only: never put email, phone or exact location here.
+    // profiles/{uid}/{likes|passes|blocks}/{targetUid}:
+    //   targetUid, createdAt. Only likes can be read by the target.
+    // posts/{id}: authorUid, caption, optional imageUrl, createdAt.
+    // posts/{id}/likes/{uid}: uid, createdAt.
+    // posts/{id}/comments/{id}: authorUid, text, createdAt.
+    // conversations/{uid_uid}: participants (two UIDs), createdAt.
+    // conversations/{id}/messages/{id}: senderUid, text, createdAt.
+    // reports/{id}: reporterUid, targetType, targetId, reason, createdAt.
+    // Client cannot read reports; moderation uses a privileged backend.
+    // legal_acceptances/{uid}/acceptances/{version}:
+    //   uid, version, acceptedAt. Private, immutable acceptance evidence.
+    // deletion_requests/{uid}: uid, requestedAt, status='pending'.
+    // Only a privileged operator may process the request.
+    // push_tokens/{uid}/devices/{sha256}: uid, token, platform, updatedAt.
+    // Tokens are private to their owner; only the server sends notifications.
+
+    function signed() { return request.auth != null; }
+    function owner(uid) { return signed() && request.auth.uid == uid; }
+    function uidUnchanged(uid) { return request.resource.data.uid == uid; }
+    function uidNotModified() { return request.resource.data.uid == resource.data.uid; }
+    function shortText(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+    function recent(value) {
+      return value is timestamp && value == request.time;
+    }
+    function photoUrl(url, uid) {
+      return url is string && url.size() <= 240 &&
+        url.matches('^https://rjqugehkpiobnztkywnh[.]supabase[.]co/storage/v1/object/public/profile-photos/' + uid + '/[a-f0-9-]{36}[.](jpg|png|webp)$');
+    }
+    function photosValid(urls, uid) {
+      return urls is list && urls.size() >= 1 && urls.size() <= 4 &&
+        photoUrl(urls[0], uid) &&
+        (urls.size() < 2 || photoUrl(urls[1], uid)) &&
+        (urls.size() < 3 || photoUrl(urls[2], uid)) &&
+        (urls.size() < 4 || photoUrl(urls[3], uid));
+    }
+    function profileValid(data, uid) {
+      return data.keys().hasOnly(['uid', 'name', 'age', 'gender', 'looking', 'city', 'bio', 'interests', 'photoUrls', 'createdAt', 'updatedAt']) &&
+        data.keys().hasAll(['uid', 'name', 'age', 'gender', 'looking', 'city', 'bio', 'interests', 'photoUrls', 'createdAt', 'updatedAt']) &&
+        data.uid == uid && shortText(data.name, 1, 50) &&
+        data.age is int && data.age >= 18 && data.age <= 100 &&
+        data.gender in ['Mujer', 'Hombre', 'No binario', 'Prefiero describirlo'] &&
+        data.looking in ['Mujeres', 'Hombres', 'Todas las personas'] &&
+        shortText(data.city, 1, 80) && shortText(data.bio, 0, 240) &&
+        data.interests is list && data.interests.size() <= 11 &&
+        data.interests.hasOnly(['Café', 'Viajes', 'Música', 'Senderismo', 'Baile', 'Comida', 'Mascotas', 'Cine', 'Deporte', 'Arte', 'Planes tranquilos']) &&
+        photosValid(data.photoUrls, uid) &&
+        data.createdAt is timestamp && data.updatedAt is timestamp;
+    }
+    function actionValid(data, targetUid) {
+      return data.keys().hasOnly(['targetUid', 'createdAt']) &&
+        data.keys().hasAll(['targetUid', 'createdAt']) &&
+        shortText(data.targetUid, 1, 128) && data.targetUid == targetUid &&
+        data.createdAt is timestamp;
+    }
+    function postValid(data) {
+      return data.keys().hasOnly(['authorUid', 'caption', 'imageUrl', 'createdAt']) &&
+        data.keys().hasAll(['authorUid', 'caption', 'createdAt']) &&
+        shortText(data.authorUid, 1, 128) &&
+        shortText(data.caption, 1, 500) &&
+        (!('imageUrl' in data) || photoUrl(data.imageUrl, data.authorUid)) &&
+        data.createdAt is timestamp;
+    }
+    function postLikeValid(data, uid) {
+      return data.keys().hasOnly(['uid', 'createdAt']) &&
+        data.keys().hasAll(['uid', 'createdAt']) &&
+        data.uid == uid && shortText(data.uid, 1, 128) &&
+        data.createdAt is timestamp;
+    }
+    function commentValid(data) {
+      return data.keys().hasOnly(['authorUid', 'text', 'createdAt']) &&
+        data.keys().hasAll(['authorUid', 'text', 'createdAt']) &&
+        shortText(data.authorUid, 1, 128) && shortText(data.text, 1, 500) &&
+        data.createdAt is timestamp;
+    }
+    function conversationValid(data, id) {
+      return data.keys().hasOnly(['participants', 'createdAt']) &&
+        data.keys().hasAll(['participants', 'createdAt']) &&
+        data.participants is list && data.participants.size() == 2 &&
+        shortText(data.participants[0], 1, 128) &&
+        shortText(data.participants[1], 1, 128) &&
+        data.participants[0] != data.participants[1] &&
+        id == data.participants[0] + '_' + data.participants[1] &&
+        data.createdAt is timestamp;
+    }
+    function messageValid(data) {
+      return data.keys().hasOnly(['senderUid', 'text', 'createdAt']) &&
+        data.keys().hasAll(['senderUid', 'text', 'createdAt']) &&
+        shortText(data.senderUid, 1, 128) && shortText(data.text, 1, 1000) &&
+        data.createdAt is timestamp;
+    }
+    function reportValid(data) {
+      return data.keys().hasOnly(['reporterUid', 'targetType', 'targetId', 'reason', 'createdAt']) &&
+        data.keys().hasAll(['reporterUid', 'targetType', 'targetId', 'reason', 'createdAt']) &&
+        shortText(data.reporterUid, 1, 128) &&
+        data.targetType in ['profile', 'post', 'message'] &&
+        shortText(data.targetId, 1, 128) &&
+        data.reason in ['Acoso', 'Contenido inapropiado', 'Suplantación', 'Menor de edad', 'Otro motivo'] &&
+        data.createdAt is timestamp;
+    }
+    function legalAcceptanceValid(data, uid, version) {
+      return data.keys().hasOnly(['uid', 'version', 'acceptedAt']) &&
+        data.keys().hasAll(['uid', 'version', 'acceptedAt']) &&
+        data.uid == uid && data.version == version &&
+        version in ['2026-11-22', '2026-11-22-v2', '2026-11-22-v3'] && recent(data.acceptedAt);
+    }
+    function deletionRequestValid(data, uid) {
+      return data.keys().hasOnly(['uid', 'requestedAt', 'status']) &&
+        data.keys().hasAll(['uid', 'requestedAt', 'status']) &&
+        data.uid == uid && data.status == 'pending' &&
+        recent(data.requestedAt);
+    }
+    function pushDeviceValid(data, uid, id) {
+      return id.matches('^[a-f0-9]{64}$') &&
+        data.keys().hasOnly(['uid', 'token', 'platform', 'updatedAt']) &&
+        data.keys().hasAll(['uid', 'token', 'platform', 'updatedAt']) &&
+        data.uid == uid && shortText(data.token, 20, 4096) &&
+        data.platform == 'android' && data.updatedAt is timestamp;
+    }
+    function profileExists(uid) {
+      return exists(/databases/$(database)/documents/profiles/$(uid));
+    }
+    function postExists(id) {
+      return exists(/databases/$(database)/documents/posts/$(id));
+    }
+    function conversation(id) {
+      return get(/databases/$(database)/documents/conversations/$(id));
+    }
+
+    match /profiles/{uid} {
+      allow read: if signed();
+      allow create: if owner(uid) && uidUnchanged(uid) &&
+        profileValid(request.resource.data, uid) &&
+        recent(request.resource.data.createdAt) && recent(request.resource.data.updatedAt);
+      allow update: if owner(uid) && uidNotModified() &&
+        profileValid(request.resource.data, uid) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        recent(request.resource.data.updatedAt);
+      allow delete: if owner(uid);
+
+      match /likes/{targetUid} {
+        allow get: if signed() && (request.auth.uid == uid || request.auth.uid == targetUid);
+        allow list: if owner(uid);
+        allow create: if owner(uid) && profileExists(uid) && profileExists(targetUid) &&
+          uid != targetUid && actionValid(request.resource.data, targetUid) &&
+          recent(request.resource.data.createdAt);
+        allow update: if owner(uid) && profileExists(uid) && profileExists(targetUid) &&
+          actionValid(request.resource.data, targetUid) &&
+          recent(request.resource.data.createdAt);
+        allow delete: if owner(uid);
+      }
+      match /passes/{targetUid} {
+        allow read: if owner(uid);
+        allow create: if owner(uid) && profileExists(uid) && profileExists(targetUid) &&
+          uid != targetUid && actionValid(request.resource.data, targetUid) && recent(request.resource.data.createdAt);
+        allow update: if owner(uid) && profileExists(uid) && profileExists(targetUid) &&
+          actionValid(request.resource.data, targetUid) && recent(request.resource.data.createdAt);
+        allow delete: if owner(uid);
+      }
+      match /blocks/{targetUid} {
+        allow read: if owner(uid);
+        allow create: if owner(uid) && profileExists(uid) && profileExists(targetUid) &&
+          uid != targetUid && actionValid(request.resource.data, targetUid) && recent(request.resource.data.createdAt);
+        allow update: if owner(uid) && profileExists(uid) && profileExists(targetUid) &&
+          actionValid(request.resource.data, targetUid) && recent(request.resource.data.createdAt);
+        allow delete: if owner(uid);
+      }
+    }
+
+    match /legal_acceptances/{uid}/acceptances/{version} {
+      allow get: if owner(uid);
+      allow create: if owner(uid) &&
+        legalAcceptanceValid(request.resource.data, uid, version);
+    }
+    match /deletion_requests/{uid} {
+      allow get: if owner(uid);
+      allow create: if owner(uid) &&
+        deletionRequestValid(request.resource.data, uid);
+    }
+
+    match /posts/{postId} {
+      allow read: if signed();
+      allow create: if signed() && profileExists(request.auth.uid) &&
+        postValid(request.resource.data) && request.resource.data.authorUid == request.auth.uid &&
+        recent(request.resource.data.createdAt);
+      allow update: if signed() && resource.data.authorUid == request.auth.uid &&
+        postValid(request.resource.data) &&
+        request.resource.data.authorUid == resource.data.authorUid &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if signed() && resource.data.authorUid == request.auth.uid;
+
+      match /likes/{uid} {
+        allow read: if signed() && postExists(postId);
+        allow create: if owner(uid) && postExists(postId) &&
+          postLikeValid(request.resource.data, uid) && recent(request.resource.data.createdAt);
+        allow update: if owner(uid) && postExists(postId) &&
+          postLikeValid(request.resource.data, uid) &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if owner(uid);
+      }
+      match /comments/{commentId} {
+        allow read: if signed() && postExists(postId);
+        allow create: if signed() && postExists(postId) && profileExists(request.auth.uid) &&
+          commentValid(request.resource.data) &&
+          request.resource.data.authorUid == request.auth.uid &&
+          recent(request.resource.data.createdAt);
+        allow update: if signed() && resource.data.authorUid == request.auth.uid &&
+          postExists(postId) && commentValid(request.resource.data) &&
+          request.resource.data.authorUid == resource.data.authorUid &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if signed() && resource.data.authorUid == request.auth.uid;
+      }
+    }
+
+    match /conversations/{id} {
+      allow get: if signed() && (resource == null || request.auth.uid in resource.data.participants);
+      allow list: if signed() && request.auth.uid in resource.data.participants;
+      allow create: if signed() && conversationValid(request.resource.data, id) &&
+        request.auth.uid in request.resource.data.participants &&
+        profileExists(request.resource.data.participants[0]) &&
+        profileExists(request.resource.data.participants[1]) &&
+        exists(/databases/$(database)/documents/profiles/$(request.resource.data.participants[0])/likes/$(request.resource.data.participants[1])) &&
+        exists(/databases/$(database)/documents/profiles/$(request.resource.data.participants[1])/likes/$(request.resource.data.participants[0])) &&
+        recent(request.resource.data.createdAt);
+      allow update: if signed() && request.auth.uid in resource.data.participants &&
+        conversationValid(request.resource.data, id) &&
+        request.resource.data.participants == resource.data.participants &&
+        request.resource.data.createdAt == resource.data.createdAt;
+
+      match /messages/{messageId} {
+        allow read: if signed() && conversation(id).data.participants is list &&
+          request.auth.uid in conversation(id).data.participants;
+        allow create: if signed() && messageValid(request.resource.data) &&
+          request.resource.data.senderUid == request.auth.uid &&
+          request.auth.uid in conversation(id).data.participants &&
+          !exists(/databases/$(database)/documents/profiles/$(conversation(id).data.participants[0])/blocks/$(conversation(id).data.participants[1])) &&
+          !exists(/databases/$(database)/documents/profiles/$(conversation(id).data.participants[1])/blocks/$(conversation(id).data.participants[0])) &&
+          recent(request.resource.data.createdAt);
+        allow update: if signed() && request.auth.uid in conversation(id).data.participants &&
+          resource.data.senderUid == request.auth.uid &&
+          messageValid(request.resource.data) &&
+          request.resource.data.senderUid == resource.data.senderUid &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if signed() && resource.data.senderUid == request.auth.uid &&
+          request.auth.uid in conversation(id).data.participants;
+      }
+    }
+
+    match /reports/{reportId} {
+      allow create: if signed() && profileExists(request.auth.uid) &&
+        reportValid(request.resource.data) &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        recent(request.resource.data.createdAt);
+    }
+    match /push_tokens/{uid}/devices/{deviceId} {
+      allow read: if owner(uid);
+      allow create: if owner(uid) && profileExists(uid) &&
+        pushDeviceValid(request.resource.data, uid, deviceId) &&
+        recent(request.resource.data.updatedAt);
+      allow update: if owner(uid) && uidNotModified() &&
+        pushDeviceValid(request.resource.data, uid, deviceId) &&
+        recent(request.resource.data.updatedAt);
+      allow delete: if owner(uid);
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

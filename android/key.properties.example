@@ -1,0 +1,6 @@
+# Copia este archivo como android/key.properties sin subirlo al repositorio.
+# storeFile puede ser una ruta absoluta fuera del proyecto.
+storeFile=C:/ruta/segura/parche-upload.jks
+storePassword=REEMPLAZAR
+keyAlias=parche-upload
+keyPassword=REEMPLAZAR

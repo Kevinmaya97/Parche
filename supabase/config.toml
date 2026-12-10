@@ -1,0 +1,4 @@
+[functions.profile-photos]
+# Firebase ID tokens are verified inside the function with Google's signing keys.
+# Supabase's gateway JWT verifier only accepts Supabase-issued JWTs.
+verify_jwt = false

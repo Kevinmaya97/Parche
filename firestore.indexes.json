@@ -1,0 +1,29 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "posts",
+      "queryScope": "COLLECTION",
+      "density": "DENSE",
+      "fields": [{"fieldPath": "createdAt", "order": "DESCENDING"}]
+    },
+    {
+      "collectionGroup": "conversations",
+      "queryScope": "COLLECTION",
+      "density": "DENSE",
+      "fields": [{"fieldPath": "participants", "arrayConfig": "CONTAINS"}]
+    },
+    {
+      "collectionGroup": "comments",
+      "queryScope": "COLLECTION",
+      "density": "DENSE",
+      "fields": [{"fieldPath": "createdAt", "order": "ASCENDING"}]
+    },
+    {
+      "collectionGroup": "messages",
+      "queryScope": "COLLECTION",
+      "density": "DENSE",
+      "fields": [{"fieldPath": "createdAt", "order": "ASCENDING"}]
+    }
+  ],
+  "fieldOverrides": []
+}
